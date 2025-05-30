@@ -5,15 +5,26 @@ from typing import Dict, Any, Optional
 from dotenv import load_dotenv
 
 
+def print_key_variables() -> None:
+    """Print all environment variables."""
+    for key, value in os.environ.items():
+        if key.endswith("KEY"):
+            print(f"{key}: {value}")
+
+
 def load_dotenv_file() -> None:
     """Load environment variables from .env file."""
     # Load from .env file in the current directory
-    load_dotenv()
+    env_path = Path.cwd() / ".env"
+    load_dotenv_status = load_dotenv(dotenv_path=env_path)
+    if load_dotenv_status:
+        print(f"Loaded environment variables from {env_path}")
     
     # Also try loading from config directory
     config_dir = Path.home() / ".ai-peer-review"
     env_path = config_dir / ".env"
     if env_path.exists():
+        print(f"Loading environment variables from {env_path}")
         load_dotenv(env_path)
 
 
@@ -119,7 +130,6 @@ def load_config(config_file: Optional[str] = None) -> Dict[str, Any]:
         try:
             with open(config_path, "r") as f:
                 config = json.load(f)
-            
             # Update with any missing default sections
             default_config = get_default_config()
             for key, value in default_config.items():
