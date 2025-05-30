@@ -59,13 +59,85 @@ def get_available_models():
     ]
 
 
+def get_model_to_api_key_mapping():
+    """Return mapping of model names to their required API key names."""
+    return {
+        "gpt4-o1": "openai",
+        "gpt4-o3-mini": "openai",
+        "claude-3.7-sonnet": "anthropic",
+        "gemini-2.5-pro": "google",
+        "deepseek-r1": "together",
+        "llama-4-maverick": "together"
+    }
+
+
+def validate_api_keys(models, config_file=None):
+    """
+    Validate that required API keys are available for the selected models.
+    
+    Args:
+        models: List of model names to validate
+        config_file: Optional path to a custom config file
+        
+    Returns:
+        Tuple of (is_valid: bool, missing_keys: list, instructions: str)
+    """
+    model_to_api_key = get_model_to_api_key_mapping()
+    required_api_keys = set()
+    
+    # Determine which API keys are needed
+    for model in models:
+        if model in model_to_api_key:
+            required_api_keys.add(model_to_api_key[model])
+    
+    # Check which keys are missing
+    missing_keys = []
+    for api_key_name in required_api_keys:
+        if not get_api_key(api_key_name, config_file):
+            missing_keys.append(api_key_name)
+        else:
+            click.echo(f"Found API key for {api_key_name} in configuration.")
+    
+    if not missing_keys:
+        return True, [], ""
+    
+    # Generate helpful error message
+    instructions = []
+    instructions.append("Missing required API keys for the selected models:")
+    instructions.append("")
+    
+    for key in missing_keys:
+        env_var = f"{key.upper()}_API_KEY"
+        instructions.append(f"• {key}: Set via environment variable {env_var} or use:")
+        instructions.append(f"  ai-peer-review config {key} <your-api-key>")
+        instructions.append("")
+    
+    instructions.append("You can obtain API keys from:")
+    for key in missing_keys:
+        if key == "openai":
+            instructions.append("• OpenAI: https://platform.openai.com/api-keys")
+        elif key == "anthropic":
+            instructions.append("• Anthropic: https://console.anthropic.com/")
+        elif key == "google":
+            instructions.append("• Google: https://console.cloud.google.com/apis/credentials")
+        elif key == "together":
+            instructions.append("• Together.ai: https://api.together.xyz/settings/api-keys")
+    
+    return False, missing_keys, "\n".join(instructions)
+
+
 @cli.command()
-@click.argument("pdf_path", type=click.Path(exists=True, file_okay=True, dir_okay=False))
+@click.argument("file_path", type=click.Path(exists=True, file_okay=True, dir_okay=False))
 @click.option(
     "--output-dir",
     type=click.Path(file_okay=False, dir_okay=True),
     default="./papers",
-    help="Base directory to store reviews and meta-review",
+    help="Base directory to store reviews and meta-review (creates subdirectory named after input file)",
+)
+@click.option(
+    "--output-path",
+    type=click.Path(file_okay=False, dir_okay=True),
+    help="Exact directory path to store reviews and meta-review (overrides --output-dir)",
 )
 @click.option(
     "--meta-review/--no-meta-review",
@@ -83,15 +155,9 @@ def get_available_models():
     help="Overwrite existing reviews",
 )
 @click.pass_context
-def review(ctx, pdf_path, output_dir, meta_review, models, overwrite):
-    """Process a paper and generate peer reviews using multiple LLMs."""
-    # Use the input file's stem (filename without extension) as the output directory
-    pdf_path = Path(pdf_path)
-    file_stem = pdf_path.stem
-    output_dir = Path(output_dir) / file_stem
-    output_dir.mkdir(exist_ok=True, parents=True)
-    
-    click.echo(f"Output will be saved to: {output_dir}")
+def review(ctx, file_path, output_dir, output_path, meta_review, models, overwrite):
+    """Process a paper (PDF or text file) and generate peer reviews using multiple LLMs."""
+    file_path = Path(file_path)
     
     available_models = get_available_models()
     
@@ -103,7 +169,27 @@ def review(ctx, pdf_path, output_dir, meta_review, models, overwrite):
             click.echo(f"No valid models specified. Available models: {', '.join(available_models)}")
             return
     
-    click.echo(f"Processing paper: {pdf_path}")
+    # Validate API keys before proceeding
+    config_file = ctx.obj.get("config_file")
+    is_valid, missing_keys, instructions = validate_api_keys(selected_models, config_file)
+    if not is_valid:
+        click.echo(instructions)
+        return
+    
+    # Determine the output directory (only after validation passes)
+    if output_path:
+        # Use the exact path specified by --output-path
+        final_output_dir = Path(output_path)
+    else:
+        # Use the default behavior: base_dir/file_stem
+        file_stem = file_path.stem
+        final_output_dir = Path(output_dir) / file_stem
+    
+    final_output_dir.mkdir(exist_ok=True, parents=True)
+    
+    click.echo(f"Output will be saved to: {final_output_dir}")
+    
+    click.echo(f"Processing paper: {file_path}")
     click.echo(f"Selected models: {', '.join(selected_models)}")
     
     # Check for existing reviews and only process missing ones
@@ -112,7 +198,7 @@ def review(ctx, pdf_path, output_dir, meta_review, models, overwrite):
     models_to_process = []
     
     for model_name in selected_models:
-        review_file = output_dir / f"review_{model_name}.md"
+        review_file = final_output_dir / f"review_{model_name}.md"
         
         if review_file.exists() and not overwrite:
             # Read existing review
@@ -128,11 +214,11 @@ def review(ctx, pdf_path, output_dir, meta_review, models, overwrite):
     if models_to_process:
         click.echo(f"Processing models: {', '.join(models_to_process)}")
         config_file = ctx.obj.get("config_file")
-        new_reviews = process_paper(pdf_path, models_to_process, config_file)
+        new_reviews = process_paper(file_path, models_to_process, config_file)
         
         # Save new reviews
         for model, review_text in new_reviews.items():
-            review_file = output_dir / f"review_{model}.md"
+            review_file = final_output_dir / f"review_{model}.md"
             with open(review_file, "w") as f:
                 f.write(review_text)
             reviews[model] = review_text
@@ -151,7 +237,7 @@ def review(ctx, pdf_path, output_dir, meta_review, models, overwrite):
         # Get the full meta-review text before cleaning for table extraction
         from .review import save_concerns_as_csv
         
-        meta_review_file = output_dir / "meta_review.md"
+        meta_review_file = final_output_dir / "meta_review.md"
         with open(meta_review_file, "w") as f:
             f.write(meta_review_text)
         click.echo(f"Meta-review saved to {meta_review_file}")
@@ -227,7 +313,7 @@ def review(ctx, pdf_path, output_dir, meta_review, models, overwrite):
                             df[model_name] = False
                     
                     # Save CSV
-                    csv_path = output_dir / "concerns_table.csv"
+                    csv_path = final_output_dir / "concerns_table.csv"
                     df.to_csv(csv_path, index=False)
                     click.echo(f"Concerns table saved to {csv_path}")
             except Exception as e:
@@ -240,7 +326,7 @@ def review(ctx, pdf_path, output_dir, meta_review, models, overwrite):
             "reviewer_to_model": nato_to_model
         }
         
-        json_file = output_dir / "results.json"
+        json_file = final_output_dir / "results.json"
         with open(json_file, "w") as f:
             json.dump(result, f, indent=2)
         click.echo(f"All results saved to {json_file}")
