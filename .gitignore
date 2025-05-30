@@ -38,4 +38,5 @@ venv.bak/
 # Project specific
 /reviews/
 *.pdf
+!tests/test_data/*.pdf
 **/.claude/settings.local.json

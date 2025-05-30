@@ -22,6 +22,7 @@ dependencies = [
     "structlog",
     "pandas",
     "ipykernel>=6.29.5",
+    "matplotlib>=3.10.3",
 ]
 
 [project.scripts]
