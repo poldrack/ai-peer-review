@@ -94,20 +94,26 @@ def get_metareview_prompt(reviews: List[str], config_file: Optional[str] = None)
     return prompt_template.format(reviews_text=reviews_text)
 
 
-def process_paper(pdf_path: str, models: List[str], config_file: Optional[str] = None) -> Dict[str, str]:
+def process_paper(file_path: str, models: List[str], config_file: Optional[str] = None) -> Dict[str, str]:
     """
     Process a paper and generate reviews using multiple LLMs.
     
     Args:
-        pdf_path: Path to the PDF file to process
+        file_path: Path to the PDF or text file to process
         models: List of model names to use for reviews
         config_file: Optional path to a custom config file
         
     Returns:
         Dictionary mapping model names to their review texts
     """
-    # Extract text from PDF
-    paper_text = extract_text_from_pdf(pdf_path)
+    # Extract text from file (PDF or text)
+    file_path = Path(file_path)
+    if file_path.suffix.lower() == '.pdf':
+        paper_text = extract_text_from_pdf(str(file_path))
+    else:
+        # Assume it's a text file
+        with open(file_path, 'r', encoding='utf-8') as f:
+            paper_text = f.read()
     
     # Generate the review prompt
     prompt = get_review_prompt(paper_text, config_file)
